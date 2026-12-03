@@ -116,7 +116,7 @@ typedef struct {
 static const wm8978_reg_t wm8978_init_seq[] = {
     { R00_RESET,            0x000,                          "软复位，恢复默认值" },
     { R01_POWER_MGMT_1,     PM1_VMID_5K_BIAS_BUF_MIC,       "VMID 5k + 偏置/BUFIO/麦克风偏置使能" },
-    { R02_POWER_MGMT_2,     0x1BF,                          "LOUT1EN/ROUT1EN 耳机输出 + ADC/PGA/Boost" },
+    { R02_POWER_MGMT_2,     0x1B3,                          "耳机输出、ADC 和 Boost 使能；输入 PGA 关闭" },
     { R03_POWER_MGMT_3,     0x00F,                          "双 DAC + 左右输出混合器；扬声器输出级关闭" },
     { R04_AUDIO_INTERFACE,  AIF_I2S_16BIT,                  "I2S Philips、16 bit、时钟极性默认" },
     { R06_CLOCKING,         0x000,                          "MCLK 直供不分频、codec 作从机" },
@@ -124,7 +124,7 @@ static const wm8978_reg_t wm8978_init_seq[] = {
     { R0A_DAC_CONTROL,      0x008,                          "DAC 128x 过采样，取消软静音" },
     { R0E_ADC_CONTROL,      0x108,                          "ADC 128x 过采样 + HPFEN" },
     { R2B_BEEP_CONTROL,     0x000,                          "不启用 INVROUT2（只影响 ROUT2/BTL）" },
-    { R2C_INPUT_CONTROL,    0x033,                          "左右声道差分输入（沿用既有取值）" },
+    { R2C_INPUT_CONTROL,    0x000,                          "断开麦克风输入到 PGA" },
     { R2D_LEFT_INP_PGA,     REG_UPDATE_BIT | PGA_GAIN_0DB_UNMUTED, "左输入 PGA 0 dB、非静音并锁存" },
     { R2E_RIGHT_INP_PGA,    REG_UPDATE_BIT | PGA_GAIN_0DB_UNMUTED, "右输入 PGA 0 dB、非静音并锁存" },
     { R2F_LEFT_ADC_BOOST,   0x100,                          "左 PGA +20 dB（默认值）" },
