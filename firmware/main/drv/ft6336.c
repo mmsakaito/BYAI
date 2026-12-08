@@ -18,10 +18,9 @@ void app_readtouch(void *p)
         //NULL Return
         if (touch_data == NULL)
             continue;
-        xSemaphoreTake(semI2C,portMAX_DELAY);
-        hal_i2c_read(FT6336U_ADDR,0x03,buf,6);
-        hal_i2c_read(FT6336U_ADDR,0x09,buf+6,6);
-        xSemaphoreGive(semI2C);
+        if (hal_i2c_read(FT6336U_ADDR, 0x03, buf, sizeof(buf)) != ESP_OK) {
+            continue;
+        }
 
         for (uint16_t i = 0; i < FT6336U_TOUCH_MAX_NUM; ++i) {
             touch_data->y[i] = 319 - (((buf[i * 6] & 0x0f) << 8) | buf[i * 6 + 1])-80;

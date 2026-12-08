@@ -96,20 +96,52 @@ void krnl_setup(void *p) {
 	if (ret != ESP_OK) ESP_LOGE("kernel", "D/C GPIO initialization failed: %s", esp_err_to_name(ret));
 }
 
+/** @brief Get a cached device handle while the caller holds semI2C. */
+static esp_err_t i2c_get_device(uint8_t address, i2c_master_dev_handle_t *device)
+{
+    static i2c_master_dev_handle_t devices[128];
+    if (devices[address] == NULL) {
+        const i2c_device_config_t config = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = address,
+            .scl_speed_hz = 100000,
+        };
+        esp_err_t err = i2c_master_bus_add_device(s_i2c_bus, &config, &devices[address]);
+        if (err != ESP_OK) return err;
+    }
+    *device = devices[address];
+    return ESP_OK;
+}
+
 esp_err_t hal_i2c_read(uint8_t device_address, uint8_t reg_addr, uint8_t *data, size_t length)
 {
-	if (s_i2c_bus == NULL || data == NULL || length == 0) return ESP_ERR_INVALID_ARG;
-	static i2c_master_dev_handle_t ft6336_device;
-	if (device_address != 0x38) return ESP_ERR_NOT_SUPPORTED;
-	if (ft6336_device == NULL) {
-		const i2c_device_config_t config = {
-			.dev_addr_length = I2C_ADDR_BIT_LEN_7,
-			.device_address = device_address,
-			.scl_speed_hz = 400000,
-		};
-		esp_err_t err = i2c_master_bus_add_device(s_i2c_bus, &config, &ft6336_device);
-		if (err != ESP_OK) return err;
-	}
-	return i2c_master_transmit_receive(ft6336_device, &reg_addr, 1, data, length, 100);
+    if (device_address > 0x7f || data == NULL || length == 0) return ESP_ERR_INVALID_ARG;
+    if (s_i2c_bus == NULL || semI2C == NULL) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(semI2C, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    i2c_master_dev_handle_t device;
+    esp_err_t err = i2c_get_device(device_address, &device);
+    if (err == ESP_OK) {
+        err = i2c_master_transmit_receive(device, &reg_addr, 1, data, length, 100);
+    }
+    xSemaphoreGive(semI2C);
+    return err;
+}
+
+esp_err_t hal_i2c_write(uint8_t device_address, uint8_t reg_addr, const uint8_t *data, size_t length)
+{
+    if (device_address > 0x7f || data == NULL || length == 0) return ESP_ERR_INVALID_ARG;
+    if (s_i2c_bus == NULL || semI2C == NULL) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(semI2C, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    i2c_master_dev_handle_t device;
+    esp_err_t err = i2c_get_device(device_address, &device);
+    if (err == ESP_OK) {
+        i2c_master_transmit_multi_buffer_info_t buffers[] = {
+            {.write_buffer = &reg_addr, .buffer_size = 1},
+            {.write_buffer = data, .buffer_size = length},
+        };
+        err = i2c_master_multi_buffer_transmit(device, buffers, 2, 100);
+    }
+    xSemaphoreGive(semI2C);
+    return err;
 }
 
