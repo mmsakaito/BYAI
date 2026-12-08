@@ -22,6 +22,7 @@
 
 /*开始你的头文件Show*/
 #include "esp_log.h"
+#include "ft6336.h"
 #include "kernel.h"
 #include "krnl_lvgl.h"
 #include "st7789.h"
@@ -31,6 +32,7 @@ void app_main(void) {
 	/*项目的开始*/
 	krnl_setup(NULL);
 	LCD_Init();
+	ft6336u_init();
 	TaskHandle_t Handle_lvgl;
 	xTaskCreatePinnedToCore(main_lvgl, "app_lvgl", 32768, NULL, 5, &Handle_lvgl, 1);
 
@@ -38,11 +40,12 @@ void app_main(void) {
 	 *不可以使用ESPLOGI中断不安全函数
 	 *并且必须至少有一个任务
 	 *给个while(0)*/
-	TaskHandle_t Handle_test2;
-	xTaskCreatePinnedToCore(main_test2, "app_test", 8192, NULL, 5, &Handle_test2, 0);
+	TaskHandle_t Handle_touch;
+	xTaskCreatePinnedToCore(app_readtouch, "app_readtouch", 4096, NULL, 5, &Handle_touch, 1);
+	TaskHandle_t Handle_test;
+	//core 0 has no idletask by default,must be infinite loop,no delay
+	xTaskCreatePinnedToCore(main_test, "app_test", 8192, NULL, 5, &Handle_test, 0);
 	/*代码底 FreeRTOS启动*/
 	vTaskStartScheduler();
-
-	/*运行不到这里 写了也没用*/
-	while (1);
+	while (1) {}
 }

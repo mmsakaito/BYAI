@@ -14,6 +14,8 @@
 #include "esp_log.h"
 #include "driver/spi_master.h"
 #include "sysdef.h"
+#include "driver/i2c_master.h"
+#include "ft6336.h"
 #include "driver/gpio.h"
 /* 任何任务的函数都是输入为void*输出为void，定义一个函数指针叫vptr */
 typedef void (*vptr)(void *);
@@ -24,31 +26,51 @@ typedef void (*vptr)(void *);
 // 返 回 值: void * (需强制转换)
 //---------------------------------------------------------
 
-
+SemaphoreHandle_t semI2C;
 void SysLoadApp() {
 	
 }
 extern void cb_spi2_irq(spi_transaction_t *t);
 spi_device_handle_t hspi2;
+
+i2c_master_bus_handle_t s_i2c_bus;
 void krnl_setup(void *p) {
-	/*SPI2 Init*/
+	(void)p;
 	esp_err_t ret;
+	const i2c_master_bus_config_t i2c_config = {
+		.i2c_port = I2C_NUM_0,
+		.sda_io_num = GPIO_NUM_39,
+		.scl_io_num = GPIO_NUM_38,
+		.clk_source = I2C_CLK_SRC_DEFAULT,
+		.glitch_ignore_cnt = 7,
+		.flags.enable_internal_pullup = false,
+	};
+	ret = i2c_new_master_bus(&i2c_config, &s_i2c_bus);
+	if (ret != ESP_OK) {
+		ESP_LOGE("kernel", "I2C bus initialization failed: %s", esp_err_to_name(ret));
+		s_i2c_bus = NULL;
+		return;
+	}
+	semI2C = xQueueCreateMutex(queueQUEUE_TYPE_MUTEX);
+	if (semI2C == NULL) {
+		ESP_LOGE("kernel", "I2C mutex creation failed");
+		return;
+	}
+
 	spi_bus_config_t scfg = {
 		.miso_io_num = -1,
 		.mosi_io_num = PIN_SPI2_MOSI,
 		.sclk_io_num = PIN_SPI2_SCK,
 		.quadhd_io_num = -1,
 		.quadwp_io_num = -1,
-		.max_transfer_sz = 4092,//0=默认,
-		.flags = SPICOMMON_BUSFLAG_MASTER,//初始化时检查总线
+		.max_transfer_sz = 4092,
+		.flags = SPICOMMON_BUSFLAG_MASTER,
 	};
 	ret = spi_bus_initialize(SPI2_HOST, &scfg, SPI_DMA_CH_AUTO);
 	if (ret != ESP_OK) {
-		ESP_LOGE("TAG", "1 %s", esp_err_to_name(ret));
+		ESP_LOGE("kernel", "SPI bus initialization failed: %s", esp_err_to_name(ret));
 		return;
 	}
-		/* 配置内存 */
-
 	spi_device_interface_config_t scfg2 = {
 		.mode = 0,
 		.clock_speed_hz = 20000000,
@@ -57,17 +79,37 @@ void krnl_setup(void *p) {
 		.post_cb = NULL,
 	};
 	ret = spi_bus_add_device(SPI2_HOST, &scfg2, &hspi2);
-	ESP_LOGE("TAG", "2 %s", esp_err_to_name(ret));
-	/* gpio init*/
-	gpio_config_t gc ={
+	if (ret != ESP_OK) {
+		ESP_LOGE("kernel", "SPI device initialization failed: %s", esp_err_to_name(ret));
+		hspi2 = NULL;
+		return;
+	}
+	gpio_config_t gc = {
 		.pull_down_en = false,
 		.pull_up_en = false,
 		.intr_type = GPIO_INTR_DISABLE,
 		.mode = GPIO_MODE_OUTPUT,
 		.pin_bit_mask = (1ULL << PIN_SPI2_RS),
 	};
-	gpio_config(&gc);
+	ret = gpio_config(&gc);
+	if (ret == ESP_OK) ret = gpio_set_level(PIN_SPI2_RS, 1);
+	if (ret != ESP_OK) ESP_LOGE("kernel", "D/C GPIO initialization failed: %s", esp_err_to_name(ret));
+}
 
-
+esp_err_t hal_i2c_read(uint8_t device_address, uint8_t reg_addr, uint8_t *data, size_t length)
+{
+	if (s_i2c_bus == NULL || data == NULL || length == 0) return ESP_ERR_INVALID_ARG;
+	static i2c_master_dev_handle_t ft6336_device;
+	if (device_address != 0x38) return ESP_ERR_NOT_SUPPORTED;
+	if (ft6336_device == NULL) {
+		const i2c_device_config_t config = {
+			.dev_addr_length = I2C_ADDR_BIT_LEN_7,
+			.device_address = device_address,
+			.scl_speed_hz = 400000,
+		};
+		esp_err_t err = i2c_master_bus_add_device(s_i2c_bus, &config, &ft6336_device);
+		if (err != ESP_OK) return err;
+	}
+	return i2c_master_transmit_receive(ft6336_device, &reg_addr, 1, data, length, 100);
 }
 
