@@ -67,7 +67,7 @@ CI 使用仓库 checkout 和公开依赖，生成保留当前硬件调试配置�
 - 当前关闭彩条测试，运行 LVGL 圆弧、电源状态动画及 VBUS/SYS 电压条；开启彩条后改为屏幕/PSRAM 测试，两条显示路径互斥。
 - 当前开启基础电源测试、调试关闭 BQ I²C 看门狗及 VBUS/SYS ADC，关闭软件故障注入；电源任务与显示任务独立运行。
 - PSRAM 已启用启动初始化和内存测试，LVGL 动态内存使用 PSRAM；彩条路径中的循环 PSRAM 检查不在当前 LVGL 路径运行。
-- 应用启动唯一 Wi-Fi service，复用持久化 profile、内建选网和重连；音频、触控及产品自检页面仍待接入。
+- 应用启动唯一 Wi-Fi service，复用持久化 profile、内建选网和重连；可选正弦测试见下文，触控及产品自检页面仍待接入。
 
 ## Wi-Fi 生命周期
 
@@ -151,6 +151,24 @@ NO0001（ESP32-S3、ESP-IDF v6.1）已完成双槽迁移、NVS/PHY 原始字节�
 运行已确认的 `ota-check-a`，状态为 `idle`、`network_ready=true`、回滚已启用。
 
 A 阶段本地 OTA 硬件矩阵已完成。GitHub 发现、下载与发布属于后续 B 阶段，不包含在本次实现中。
+
+## WM8978 正弦输出测试
+
+在 `menuconfig → BYAI hardware tests` 中开启 `Enable WM8978 1 kHz sine-wave output`
+（`CONFIG_BYAI_AUDIO_SINE_TEST`，默认关闭），按现有构建和硬件操作流程重新构建、烧录。
+测试生成 1 kHz、48 kHz / 16 bit / 立体声正弦，每次写入 20 个完整周期，共 3840 字节。
+驱动配置 LOUT1、ROUT1 和 LOUT2，先保持静音，待 I2S 时钟启用后解除静音。
+
+WM8978 通过板级共享 I²C 总线访问，SCL GPIO38、SDA GPIO39、7 位地址 `0x1A`、100 kHz，
+要求 MODE 接低以使用两线控制。I2S 使用 MCLK GPIO17、BCLK GPIO6、LRCK GPIO7、
+DACDAT GPIO16，MCLK 为 12.288 MHz，ADCDAT GPIO15 在播放路径中不配置。
+
+开启后跳过显示初始化和电源采集。Wi-Fi、本地 OTA 和首启确认继续运行，
+音频初始化失败只记录错误。关闭该选项并重新烧录即可恢复显示与电源入口。
+数据写入或任务创建失败时，播放入口调用驱动静音并释放 I2S。
+
+此入口用于上板验证。寄存器传输成功仅表示控制口 ACK，实际声音、
+MCLK/BCLK/LRCK 频率与模拟输出仍需在目标板上测量。
 
 ## 屏幕彩条测试
 

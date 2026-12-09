@@ -1,6 +1,6 @@
 /**
  * @file top_main.c
- * @brief 启动显示、电源采集、唯一 Wi-Fi 服务及本地网页 OTA。
+ * @brief 启动显示/电源或音频测试，以及 Wi-Fi 服务和本地网页 OTA。
  *
  * @details 显示/电源任务创建失败只记录错误。网络与 OTA 本地初始化失败时，
  *          待验证镜像请求 SDK 回退；成功才确认本次启动，不等待联网或外设可用。
@@ -22,6 +22,10 @@
 #include "sysdef.h"
 #include "ota.h"
 
+#if CONFIG_BYAI_AUDIO_SINE_TEST
+#include "wm8978_playback.h"
+#endif
+
 static const char *TAG = "bringup";
 
 esp_err_t byai_network_start(void (*on_ready)(bool ready));
@@ -40,6 +44,14 @@ void app_main(void)
     if (startup_result != ESP_OK) {
         ESP_LOGE(TAG, "Network/OTA startup: %s", esp_err_to_name(startup_result));
     }
+
+#if CONFIG_BYAI_AUDIO_SINE_TEST
+    /* 音频隔离测试跳过显示和电源采集，保留网络、OTA 与首启确认。 */
+    esp_err_t audio_result = wm8978_playback_start();
+    if (audio_result != ESP_OK) {
+        ESP_LOGE(TAG, "Audio sine startup: %s", esp_err_to_name(audio_result));
+    }
+#else
 
     // 彩条与 LVGL 互斥启动，各自独占屏幕及 SPI 初始化。
 #if CONFIG_BYAI_LCD_COLOR_BARS_TEST
@@ -82,6 +94,7 @@ void app_main(void)
         ESP_LOGE(TAG, "Failed to create power test task");
     }
 #endif
+#endif /* CONFIG_BYAI_AUDIO_SINE_TEST */
     esp_err_t confirm_result = byai_ota_confirm_boot(startup_result);
     if (confirm_result != ESP_OK) {
         ESP_LOGE(TAG, "Boot confirmation: %s", esp_err_to_name(confirm_result));
