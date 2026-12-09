@@ -1,9 +1,9 @@
 # 应用仅编译下列显式列出的源文件；LVGL 源码递归收集。
-file(GLOB_RECURSE LVGL_C "lib/lvgl/src/*.c")
-include("${CMAKE_CURRENT_SOURCE_DIR}/lib/lvgl/env_support/cmake/version.cmake")
+file(GLOB_RECURSE LVGL_C "${CMAKE_CURRENT_LIST_DIR}/lib/lvgl/src/*.c")
+include("${CMAKE_CURRENT_LIST_DIR}/lib/lvgl/env_support/cmake/version.cmake")
 set(LVGL_GENERATED_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/lvgl")
 file(MAKE_DIRECTORY "${LVGL_GENERATED_INCLUDE}")
-configure_file("lib/lvgl/lv_version.h.in" "${LVGL_GENERATED_INCLUDE}/lv_version.h" @ONLY)
+configure_file("${CMAKE_CURRENT_LIST_DIR}/lib/lvgl/lv_version.h.in" "${LVGL_GENERATED_INCLUDE}/lv_version.h" @ONLY)
 
 idf_component_register(
     SRCS
