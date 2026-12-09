@@ -22,7 +22,7 @@
 #include "wm8978.h"
 
 #define CARD_PATH "/sdcard"
-#define BUFFER_FRAMES 256
+#define BUFFER_FRAMES 1024
 
 typedef enum { CMD_SELECT, CMD_LAST, CMD_STOP, CMD_NEXT } command_type_t;
 typedef struct { command_type_t type; size_t index; uint32_t sequence; } command_t;
@@ -38,14 +38,17 @@ typedef struct {
     size_t selected;
     bool has_selection;
     bool ready;
+    uint8_t volume;
+    uint16_t peak;
     uint32_t sequence;
     char status[96];
 } player_state_t;
 
-static player_state_t state;
+static player_state_t state = {.volume = 3};
 static QueueHandle_t commands;
 static SemaphoreHandle_t state_lock;
-static lv_obj_t *root, *file_list, *name_label, *status_label;
+static lv_obj_t *root, *file_list, *name_label, *status_label, *volume_label;
+static lv_obj_t *left_level, *right_level;
 static lv_timer_t *ui_timer;
 static uint32_t next_sequence;
 static bool list_shown;
@@ -133,6 +136,7 @@ static void publish(const char *status, uint32_t sequence, bool ready)
 static const char *load_files(void)
 {
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
     slot.width = 4;
     slot.clk = PIN_SD_CLK;
@@ -186,6 +190,31 @@ static int16_t sample16(const uint8_t *p, unsigned bits)
     return (int16_t)le16(p + 2);
 }
 
+/**
+ * @brief Scale PCM into dual-mono output and return its absolute peak (0..32768).
+ * @param volume Linear amplitude percentage in the range 0 through 100.
+ * Input and output are caller-owned buffers containing the given frame count.
+ */
+static uint16_t convert_pcm(const uint8_t *input, int16_t *output, size_t frames,
+                            unsigned channels, unsigned bits, unsigned volume)
+{
+    size_t frame_size = channels * (bits / 8);
+    uint16_t peak = 0;
+    for (size_t i = 0; i < frames; i++) {
+        const uint8_t *sample = input + i * frame_size;
+        int32_t mono = sample16(sample, bits);
+        if (channels == 2) {
+            mono = (mono + sample16(sample + bits / 8, bits)) / 2;
+        }
+        mono = mono * (int32_t)volume / 100;
+        output[i * 2] = (int16_t)mono;
+        output[i * 2 + 1] = (int16_t)mono;
+        uint16_t magnitude = (uint16_t)(mono < 0 ? -mono : mono);
+        if (magnitude > peak) peak = magnitude;
+    }
+    return peak;
+}
+
 static size_t command_selection(command_t command, size_t selected, bool has_selection, size_t count)
 {
     if (command.type == CMD_SELECT) return command.index;
@@ -205,8 +234,9 @@ static void worker(void *arg)
     uint32_t remaining = 0, sequence = 0;
     size_t selected = 0;
     bool has_selection = false, codec_ready = false;
-    uint8_t input[BUFFER_FRAMES * 8];
-    int16_t output[BUFFER_FRAMES * 2];
+    /* Single worker owns these buffers without consuming its task stack. */
+    static uint8_t input[BUFFER_FRAMES * 8];
+    static int16_t output[BUFFER_FRAMES * 2];
     for (;;) {
         command_t command;
         if (xQueueReceive(commands, &command, file ? 0 : portMAX_DELAY) == pdTRUE) {
@@ -301,15 +331,10 @@ static void worker(void *arg)
         }
         remaining -= bytes;
         size_t frames = bytes / frame_size;
-        for (size_t i = 0; i < frames; i++) {
-            const uint8_t *sample = input + i * frame_size;
-            int32_t mono = sample16(sample, wav.bits);
-            if (wav.channels == 2) {
-                mono = (mono + sample16(sample + wav.bits / 8, wav.bits)) / 2;
-            }
-            output[i * 2] = (int16_t)mono;
-            output[i * 2 + 1] = (int16_t)mono;
-        }
+        xSemaphoreTake(state_lock, portMAX_DELAY);
+        unsigned volume = state.volume;
+        xSemaphoreGive(state_lock);
+        uint16_t peak = convert_pcm(input, output, frames, wav.channels, wav.bits, volume);
         size_t offset = 0, output_bytes = frames * 4;
         unsigned stalled = 0;
         while (offset < output_bytes) {
@@ -318,6 +343,11 @@ static void worker(void *arg)
             stalled = written ? 0 : stalled + 1;
             if (stalled == 20) err = ESP_FAIL;
             offset += written;
+            if (written) {
+                xSemaphoreTake(state_lock, portMAX_DELAY);
+                if (peak > state.peak) state.peak = peak;
+                xSemaphoreGive(state_lock);
+            }
             if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
                 fclose(file);
                 file = NULL;
@@ -355,28 +385,47 @@ static void send_command(lv_event_t *event)
     }
 }
 
+/** @brief Publish the slider value without interrupting playback or queuing commands. */
+static void change_volume(lv_event_t *event)
+{
+    unsigned volume = (unsigned)lv_slider_get_value(lv_event_get_target_obj(event));
+    xSemaphoreTake(state_lock, portMAX_DELAY);
+    state.volume = volume;
+    xSemaphoreGive(state_lock);
+    lv_label_set_text_fmt(volume_label, "Vol %u%%", volume);
+}
+
 static void update_ui(lv_timer_t *timer)
 {
     (void)timer;
     xSemaphoreTake(state_lock, portMAX_DELAY);
-    if (state.ready && !list_shown) {
-        for (size_t i = 0; i < state.count; i++) {
+    player_state_t snapshot = {0};
+    /* The worker publishes the immutable file list when ready becomes true. */
+    if (state.ready) snapshot = state;
+    state.peak = 0;
+    xSemaphoreGive(state_lock);
+    if (snapshot.ready && !list_shown) {
+        for (size_t i = 0; i < snapshot.count; i++) {
             lv_obj_t *button = lv_button_create(file_list);
             lv_obj_set_width(button, lv_pct(100));
             lv_obj_set_height(button, 38);
             lv_obj_t *label = lv_label_create(button);
-            lv_label_set_text(label, state.names[i]);
+            lv_label_set_text(label, snapshot.names[i]);
             lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
             lv_obj_set_width(label, lv_pct(100));
             lv_obj_add_event_cb(button, send_command, LV_EVENT_CLICKED, (void *)(uintptr_t)(i + 3));
         }
         list_shown = true;
     }
-    if (state.sequence == next_sequence) {
-        lv_label_set_text(status_label, state.status);
-        if (state.has_selection) lv_label_set_text(name_label, state.names[state.selected]);
+    if (snapshot.sequence == next_sequence) {
+        lv_label_set_text(status_label, snapshot.status);
+        if (snapshot.has_selection) lv_label_set_text(name_label, snapshot.names[snapshot.selected]);
     }
-    xSemaphoreGive(state_lock);
+    unsigned level = (unsigned)snapshot.peak * 100 / 32768;
+    int32_t falling = lv_bar_get_value(left_level) - 10;
+    if (falling > (int32_t)level) level = (unsigned)falling;
+    lv_bar_set_value(left_level, (int32_t)level, LV_ANIM_OFF);
+    lv_bar_set_value(right_level, (int32_t)level, LV_ANIM_OFF);
 }
 
 esp_err_t app_player(void)
@@ -404,19 +453,45 @@ esp_err_t app_player(void)
     status_label = lv_label_create(root);
     file_list = lv_obj_create(root);
     if (!name_label || !status_label || !file_list) goto fail;
-    lv_obj_set_pos(name_label, 2, 0);
-    lv_obj_set_width(name_label, 306);
+    lv_obj_set_pos(name_label, 144, 0);
+    lv_obj_set_width(name_label, 164);
     lv_label_set_long_mode(name_label, LV_LABEL_LONG_DOT);
     lv_label_set_text(name_label, "No track selected");
-    lv_obj_set_pos(status_label, 2, 22);
-    lv_obj_set_width(status_label, 306);
+    lv_obj_set_pos(status_label, 144, 22);
+    lv_obj_set_width(status_label, 164);
     lv_label_set_long_mode(status_label, LV_LABEL_LONG_DOT);
     lv_label_set_text(status_label, "Mounting TF card...");
     lv_obj_set_pos(file_list, 0, 44);
-    lv_obj_set_size(file_list, 312, 140);
+    lv_obj_set_size(file_list, 312, 72);
     lv_obj_set_style_pad_all(file_list, 2, 0);
     lv_obj_set_style_pad_row(file_list, 2, 0);
     lv_obj_set_flex_flow(file_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_t *left_label = lv_label_create(root);
+    lv_obj_t *right_label = lv_label_create(root);
+    left_level = lv_bar_create(root);
+    right_level = lv_bar_create(root);
+    volume_label = lv_label_create(root);
+    lv_obj_t *volume_slider = lv_slider_create(root);
+    if (!left_label || !right_label || !left_level || !right_level ||
+        !volume_label || !volume_slider) goto fail;
+    lv_label_set_text(left_label, "L");
+    lv_label_set_text(right_label, "R");
+    lv_obj_set_pos(left_label, 2, 122);
+    lv_obj_set_pos(right_label, 2, 138);
+    lv_obj_set_pos(left_level, 24, 128);
+    lv_obj_set_pos(right_level, 24, 144);
+    lv_obj_set_size(left_level, 280, 6);
+    lv_obj_set_size(right_level, 280, 6);
+    lv_bar_set_range(left_level, 0, 100);
+    lv_bar_set_range(right_level, 0, 100);
+    lv_obj_set_pos(volume_label, 2, 160);
+    lv_label_set_text_fmt(volume_label, "Vol %u%%", (unsigned)state.volume);
+    lv_obj_set_pos(volume_slider, 110, 168);
+    lv_obj_set_size(volume_slider, 184, 10);
+    lv_obj_set_ext_click_area(volume_slider, 12);
+    lv_slider_set_range(volume_slider, 0, 100);
+    lv_slider_set_value(volume_slider, state.volume, LV_ANIM_OFF);
+    lv_obj_add_event_cb(volume_slider, change_volume, LV_EVENT_VALUE_CHANGED, NULL);
     const char *labels[] = {"LAST", "STOP", "NEXT"};
     for (uintptr_t i = 0; i < 3; i++) {
         lv_obj_t *button = lv_button_create(root);
@@ -431,7 +506,7 @@ esp_err_t app_player(void)
     }
     ui_timer = lv_timer_create(update_ui, 50, NULL);
     if (!ui_timer) goto fail;
-    if (xTaskCreate(worker, "player", 6144, NULL, 5, NULL) != pdPASS) goto fail;
+    if (xTaskCreate(worker, "player", 6144, NULL, 6, NULL) != pdPASS) goto fail;
     return ESP_OK;
 
 fail:

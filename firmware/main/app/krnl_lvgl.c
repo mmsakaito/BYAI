@@ -12,6 +12,7 @@
 #include "st7789.h"
 #include "ft6336.h"
 #include "app_player.h"
+#include "cpu_monitor.h"
 lv_display_t *display;
 lv_indev_t * indev_touchpad[FT6336U_TOUCH_MAX_NUM];
 void* lv_malloc_core(size_t size_t) {
@@ -28,52 +29,110 @@ void lv_free_core(void* ptr)
 }
 void  lv_mem_init(void){}
 
-void cb_flush(lv_display_t * disp_drv, const lv_area_t * area, uint8_t * px_map) {
-	uint32_t cnt=(area->y2-area->y1+1)*(area->x2-area->x1+1)*2;
-	LCD_Address_Set(area->x1,area->y1,area->x2,area->y2);
-	while (cnt>0) {
-		uint32_t cnt_max;
-		if (cnt>=4000)
-			cnt_max=4000;
-		else
-			cnt_max=cnt;
-		spi_transaction_t t={
-			.length=cnt_max*8,
-			.tx_buffer = px_map,
-		};
-		ESP_ERROR_CHECK(spi_device_polling_transmit(hspi2,&t));
-		px_map+=cnt_max;
-		cnt-=cnt_max;
-	}
+/** @brief Idle percentage sampled for each CPU by the LVGL monitor. */
+static uint32_t cpu_idle_percent[portNUM_PROCESSORS] = {100, 100};
+static configRUN_TIME_COUNTER_TYPE cpu_previous_time;
+static configRUN_TIME_COUNTER_TYPE cpu_previous_idle[portNUM_PROCESSORS];
+static bool cpu_sample_initialized;
 
+/**
+ * @brief Refresh both idle percentages using one shared sampling interval.
+ * LVGL requests core 0 first and core 1 second for each performance update.
+ */
+static void sample_cpu_idle_percent(void)
+{
+    configRUN_TIME_COUNTER_TYPE now = portGET_RUN_TIME_COUNTER_VALUE();
+    if (!cpu_sample_initialized) {
+        for (BaseType_t core = 0; core < portNUM_PROCESSORS; ++core) {
+            cpu_previous_idle[core] = ulTaskGetIdleRunTimeCounterForCore(core);
+        }
+        cpu_previous_time = now;
+        cpu_sample_initialized = true;
+        return;
+    }
+    configRUN_TIME_COUNTER_TYPE elapsed = now - cpu_previous_time;
+    if (elapsed == 0) return;
+    for (BaseType_t core = 0; core < portNUM_PROCESSORS; ++core) {
+        configRUN_TIME_COUNTER_TYPE current = ulTaskGetIdleRunTimeCounterForCore(core);
+        configRUN_TIME_COUNTER_TYPE idle = current - cpu_previous_idle[core];
+        cpu_previous_idle[core] = current;
+        if (idle > elapsed) idle = elapsed;
+        cpu_idle_percent[core] = (uint32_t)((uint64_t)idle * 100 / elapsed);
+    }
+    cpu_previous_time = now;
+}
+
+uint32_t byai_cpu_core0_idle_percent(void)
+{
+    sample_cpu_idle_percent();
+    return cpu_idle_percent[0];
+}
+
+uint32_t byai_cpu_core1_idle_percent(void)
+{
+    return cpu_idle_percent[1];
+}
+
+/* LVGL retains the draw buffer until the display task reclaims this transfer. */
+static spi_transaction_t flush_transaction;
+
+/**
+ * @brief Wait for all pixel DMA transfers before LVGL reuses the draw buffer.
+ * Runs in the LVGL task, where the SPI driver also releases DMA bounce buffers.
+ */
+static void cb_flush_wait(lv_display_t *disp_drv)
+{
+	spi_transaction_t *completed;
+	ESP_ERROR_CHECK(spi_device_get_trans_result(hspi2, &completed, portMAX_DELAY));
 	lv_display_flush_ready(disp_drv);
+}
+
+/**
+ * @brief Queue RGB565 pixels for interrupt-driven SPI DMA without copying.
+ * LVGL owns px_map until cb_flush_wait returns. The display task exclusively
+ * owns the SPI device, and LVGL waits for the preceding flush before this call.
+ */
+void cb_flush(lv_display_t *disp_drv, const lv_area_t *area, uint8_t *px_map)
+{
+	(void)disp_drv;
+	size_t bytes = (size_t)(area->y2 - area->y1 + 1) * (area->x2 - area->x1 + 1) * 2;
+	LCD_Address_Set(area->x1, area->y1, area->x2, area->y2);
+	flush_transaction = (spi_transaction_t){
+		.length = bytes * 8,
+		.tx_buffer = px_map,
+	};
+	ESP_ERROR_CHECK(spi_device_queue_trans(hspi2, &flush_transaction, portMAX_DELAY));
 }
 void cb_touchpad(lv_indev_t * indev_drv, lv_indev_data_t * data)
 {
-	touch_data_t *p;
-	p=ft6336u_read();
-	if (p==NULL) {
-		return;
-	}
-	uint8_t i;
-	for (i=0;i<FT6336U_TOUCH_MAX_NUM;i++) {
-		if (indev_drv == indev_touchpad[i])
-			break;
-	}
-	/*Save the pressed coordinates and the state*/
-	if((p->event[i] & 0x03) == 0x00 || (p->event[i] & 0x03) == 0x02) {
-		data->state = LV_INDEV_STATE_PRESSED;
-	}
-	else {
-		data->state = LV_INDEV_STATE_RELEASED;
-	}
-	/*Set the last pressed coordinates*/
-	data->point.x = p->x[i];
-	data->point.y = p->y[i];
+    data->state = LV_INDEV_STATE_RELEASED;
+    for (unsigned i = 0; i < FT6336U_TOUCH_MAX_NUM; ++i) {
+        if (indev_drv != indev_touchpad[i]) continue;
+        touch_data_t touch = ft6336u_read();
+        if (touch.event[i] == 0 || touch.event[i] == 2) {
+            data->state = LV_INDEV_STATE_PRESSED;
+        }
+        data->point.x = touch.x[i];
+        data->point.y = touch.y[i];
+        return;
+    }
 }
+/** @brief Keep LVGL time advancing while the display task waits for DMA. */
+static uint32_t lvgl_tick_ms(void)
+{
+	return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+/** @brief Wake the sole LVGL owner from the ESP timer task without calling LVGL. */
+static void wake_lvgl(void *arg)
+{
+	xTaskNotifyGive((TaskHandle_t)arg);
+}
+
 void main_lvgl(void *p) {
 	lv_init();
-	const size_t buffer_size = DISP_HOR * 20 * 2;
+	lv_tick_set_cb(lvgl_tick_ms);
+	const size_t buffer_size = DISP_HOR * 40 * 2;
 	const uint32_t buffer_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
 	uint8_t *buffer1 = heap_caps_malloc(buffer_size, buffer_caps);
 	uint8_t *buffer2 = heap_caps_malloc(buffer_size, buffer_caps);
@@ -94,6 +153,7 @@ void main_lvgl(void *p) {
 	}
 	//set screen print function
 	lv_display_set_flush_cb(display,cb_flush);
+	lv_display_set_flush_wait_cb(display, cb_flush_wait);
 	lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565_SWAPPED);
 	lv_display_set_buffers(display, buffer1,buffer2,buffer_size,LV_DISPLAY_RENDER_MODE_PARTIAL);
     //set touch input function
@@ -114,13 +174,17 @@ void main_lvgl(void *p) {
 	for (uint8_t i = 0; i < FT6336U_TOUCH_MAX_NUM; ++i) {
 		lv_obj_move_foreground(lv_indev_get_cursor(indev_touchpad[i]));
 	}
-	int64_t last_tick = esp_timer_get_time();
+	esp_timer_handle_t wake_timer;
+	const esp_timer_create_args_t timer_args = {
+		.callback = wake_lvgl,
+		.arg = xTaskGetCurrentTaskHandle(),
+		.name = "lvgl_wake",
+	};
+	ESP_ERROR_CHECK(esp_timer_create(&timer_args, &wake_timer));
 	while (1) {
-		int64_t now = esp_timer_get_time();
-		uint32_t elapsed_ms = (uint32_t)((now - last_tick) / 1000);
-		lv_tick_inc(elapsed_ms);
-		last_tick += (int64_t)elapsed_ms * 1000;
-		lv_task_handler();
-		vTaskDelay(1);
+		uint32_t delay_ms = lv_timer_handler();
+		if (delay_ms == 0) delay_ms = 1;
+		ESP_ERROR_CHECK(esp_timer_start_once(wake_timer, (uint64_t)delay_ms * 1000));
+		ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 	}
 }

@@ -2090,7 +2090,7 @@
 /** The port provides `lv_os_get_proc_idle_percent` a per-process idle percentage
  *  in addition to the system-wide one. LVGL provides a default one for linux systems.
  */
-#define LV_SYSMON_PROC_IDLE_AVAILABLE 0
+#define LV_SYSMON_PROC_IDLE_AVAILABLE 1
 
 /** Show the CPU usage and FPS count in a label on the screen. */
 #define LV_USE_PERF_MONITOR 1
@@ -2108,7 +2108,7 @@
  *  - LV_ALIGN_RIGHT_MID: Right middle
  *  - LV_ALIGN_CENTER
  */
-#define LV_USE_PERF_MONITOR_POS LV_ALIGN_RIGHT_MID
+#define LV_USE_PERF_MONITOR_POS LV_ALIGN_TOP_LEFT
 
 /** Print the performance data to the log instead of showing the on-screen label. */
 #define LV_USE_PERF_MONITOR_LOG_MODE 0
@@ -2141,7 +2141,7 @@
 /** Include the header given by LV_SYSMON_CUSTOM_INCLUDE to override system
  *  monitor macros such as LV_SYSMON_GET_IDLE.
  */
-#define LV_SYSMON_USE_CUSTOM_INCLUDE 0
+#define LV_SYSMON_USE_CUSTOM_INCLUDE 1
 
 #if LV_SYSMON_USE_CUSTOM_INCLUDE
 /** Optional header to override system monitor idle measurement macros.
@@ -2155,7 +2155,7 @@
  *    the RTOS. Requires LV_SYSMON_PROC_IDLE_AVAILABLE to be enabled
  *    e.g. my_rtos_get_proc_idle_percent()
  */
-#define LV_SYSMON_CUSTOM_INCLUDE ""
+#define LV_SYSMON_CUSTOM_INCLUDE "cpu_monitor.h"
 
 #endif /*LV_SYSMON_USE_CUSTOM_INCLUDE*/
 #endif /*LV_USE_SYSMON*/

@@ -21,6 +21,7 @@
  *******/
 
 /*开始你的头文件Show*/
+#include "app_test.h"
 #include "esp_log.h"
 #include "ft6336.h"
 #include "kernel.h"

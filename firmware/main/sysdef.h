@@ -4,8 +4,6 @@
 #include "freertos/task.h"
 #include "soc/gpio_num.h"
 #include "driver/spi_master.h"
-/*include app*/
-#include "app_test.h"
 
 /*定义外设*/
 #define PIN_SPI2_SCK GPIO_NUM_41

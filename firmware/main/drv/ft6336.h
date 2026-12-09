@@ -23,7 +23,12 @@ typedef struct{
 }touch_data_t;
 /*event: 11=notouch 00=down 01=liftup 10=sliding*/
 void ft6336u_init(void);
-touch_data_t * ft6336u_read();
+/**
+ * @brief Copy the latest complete touch report under the driver's lock.
+ * @return Caller-owned snapshot with released slots before the first report.
+ * Safe to call from tasks while app_readtouch publishes new reports.
+ */
+touch_data_t ft6336u_read(void);
 void app_readtouch(void *p);
 
 #endif  // __FT6336U_H__

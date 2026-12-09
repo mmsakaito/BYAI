@@ -63,7 +63,7 @@ void krnl_setup(void *p) {
 		.sclk_io_num = PIN_SPI2_SCK,
 		.quadhd_io_num = -1,
 		.quadwp_io_num = -1,
-		.max_transfer_sz = 4092,
+		.max_transfer_sz = DISP_HOR * 40 * 2,
 		.flags = SPICOMMON_BUSFLAG_MASTER,
 	};
 	ret = spi_bus_initialize(SPI2_HOST, &scfg, SPI_DMA_CH_AUTO);
@@ -73,7 +73,7 @@ void krnl_setup(void *p) {
 	}
 	spi_device_interface_config_t scfg2 = {
 		.mode = 0,
-		.clock_speed_hz = 20000000,
+		.clock_speed_hz = SPI_MASTER_FREQ_80M,
 		.queue_size = 8,
 		.spics_io_num = PIN_SPI2_CS,
 		.post_cb = NULL,
@@ -104,7 +104,7 @@ static esp_err_t i2c_get_device(uint8_t address, i2c_master_dev_handle_t *device
         const i2c_device_config_t config = {
             .dev_addr_length = I2C_ADDR_BIT_LEN_7,
             .device_address = address,
-            .scl_speed_hz = 100000,
+            .scl_speed_hz = 400000,
         };
         esp_err_t err = i2c_master_bus_add_device(s_i2c_bus, &config, &devices[address]);
         if (err != ESP_OK) return err;

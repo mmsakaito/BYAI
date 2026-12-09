@@ -147,6 +147,8 @@ esp_err_t wm8978_start(uint32_t sample_rate)
     }
 
     i2s_chan_config_t channel_config = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+    channel_config.dma_desc_num = 6;
+    channel_config.dma_frame_num = 480;
     channel_config.auto_clear_after_cb = true;
     err = i2s_new_channel(&channel_config, &tx_channel, NULL);
     if (err != ESP_OK) {
