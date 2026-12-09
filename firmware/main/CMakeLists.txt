@@ -1,9 +1,9 @@
 # 应用源文件显式列出；LVGL 的 C/C++ 源码递归收集。
-file(GLOB_RECURSE LVGL_C "lib/lvgl/src/*.c" "lib/lvgl/src/*.cpp")
-include("${CMAKE_CURRENT_SOURCE_DIR}/lib/lvgl/env_support/cmake/version.cmake")
+file(GLOB_RECURSE LVGL_C "${CMAKE_CURRENT_LIST_DIR}/lib/lvgl/src/*.c" "${CMAKE_CURRENT_LIST_DIR}/lib/lvgl/src/*.cpp")
+include("${CMAKE_CURRENT_LIST_DIR}/lib/lvgl/env_support/cmake/version.cmake")
 set(LVGL_GENERATED_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/lvgl")
 file(MAKE_DIRECTORY "${LVGL_GENERATED_INCLUDE}")
-configure_file("lib/lvgl/lv_version.h.in" "${LVGL_GENERATED_INCLUDE}/lv_version.h" @ONLY)
+configure_file("${CMAKE_CURRENT_LIST_DIR}/lib/lvgl/lv_version.h.in" "${LVGL_GENERATED_INCLUDE}/lv_version.h" @ONLY)
 
 idf_component_register(
     SRCS
@@ -24,6 +24,7 @@ idf_component_register(
         "app/power_test.c"
         "app/power_state.c"
         "app/power_state_fault_test.c"
+        "app/wm8978_playback.c"
         "app/network.c"
         "app/ota.c"
         ${LVGL_C}
@@ -38,9 +39,9 @@ idf_component_register(
         "${LVGL_GENERATED_INCLUDE}"
     REQUIRES
         esp_driver_i2c
+        esp_driver_i2s
         esp_driver_spi
         esp_driver_gpio
-        esp_driver_i2s
         fatfs
         sdmmc
         esp_timer

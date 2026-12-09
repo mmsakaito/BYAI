@@ -64,10 +64,10 @@ CI 使用仓库 checkout 和公开依赖，生成保留当前硬件调试配置�
 
 `main/top_main.c` 根据工程的 [`sdkconfig`](sdkconfig) 启动任务：
 
-- 当前关闭彩条测试，启动月色星空解锁页；解锁后可进入音乐播放器和 Power 电源页。开启彩条后改为屏幕/PSRAM 测试，两条显示路径互斥。
+- 默认启动月色星空解锁页；解锁后可进入音乐播放器和 Power 电源页。
 - 当前开启基础电源测试、调试关闭 BQ I²C 看门狗及 VBUS/SYS ADC，关闭软件故障注入；电源任务与显示任务独立运行。
-- PSRAM 已启用启动初始化和内存测试，LVGL 动态内存使用 PSRAM；彩条路径中的循环 PSRAM 检查不在当前 LVGL 路径运行。
-- 应用启动唯一 Wi-Fi service，复用持久化 profile、内建选网和重连；产品自检页面仍待接入。
+- PSRAM 已启用启动初始化和内存测试，LVGL 动态内存使用 PSRAM。
+- 应用启动唯一 Wi-Fi service，复用持久化 profile、内建选网和重连；可选正弦测试见下文，产品自检页面仍待接入。
 
 ## Wi-Fi 生命周期
 
@@ -100,9 +100,8 @@ Kconfig 字符串会编入固件镜像；profile manager 也会将凭据保存�
 允许主动安装旧版或同版本。页面分别显示浏览器传输进度与设备接收/写入进度；
 传输完成后仍须等待 SDK 校验、重启及首启确认。
 网页源文件位于 `main/web/`。正常 LVGL 界面会在上传时覆盖当前页面显示设备接收进度，
-随后显示校验、等待重启或失败状态；失败保持显示直到下一次上传，空闲时显示当前应用页面。
+随后显示校验、等待重启或失败状态；失败状态可点击浮窗关闭，空闲时显示当前应用页面。
 进度达到 100% 和显示 `Rebooting...` 均不表示新固件已完成首启确认；最终结果以网页为准。
-彩条测试模式不运行 LVGL 界面，因此不显示 OTA 面板。
 
 |接口|行为|
 |---|---|
@@ -152,14 +151,23 @@ NO0001（ESP32-S3、ESP-IDF v6.1）已完成双槽迁移、NVS/PHY 原始字节�
 
 A 阶段本地 OTA 硬件矩阵已完成。GitHub 发现、下载与发布属于后续 B 阶段，不包含在本次实现中。
 
-## 屏幕彩条测试
+## WM8978 正弦输出测试
 
-在 `menuconfig → BYAI hardware tests` 中打开 `Enable looping LCD TV color bars`
-（`CONFIG_BYAI_LCD_COLOR_BARS_TEST`），重新编译、烧录后，屏幕每秒轮换一次
-白、黄、青、绿、品红、红、蓝、黑八色竖条。Kconfig 默认关闭，当前工程的
-`sdkconfig` 也已关闭；关闭时运行应用界面，不发送彩条画面。
+在 `menuconfig → BYAI hardware tests` 中开启 `Enable WM8978 1 kHz sine-wave output`
+（`CONFIG_BYAI_AUDIO_SINE_TEST`，默认关闭），按现有构建和硬件操作流程重新构建、烧录。
+测试生成 1 kHz、48 kHz / 16 bit / 立体声正弦，每次写入 20 个完整周期，共 3840 字节。
+驱动配置 LOUT1、ROUT1 和 LOUT2，先保持静音，待 I2S 时钟启用后解除静音。
 
-当前硬件使用固定背光亮度，背光调光接口待核对；画面颜色与背光调光分别测试。
+WM8978 通过板级共享 I²C 总线访问，SCL GPIO38、SDA GPIO39、7 位地址 `0x1A`、100 kHz，
+要求 MODE 接低以使用两线控制。I2S 使用 MCLK GPIO17、BCLK GPIO6、LRCK GPIO7、
+DACDAT GPIO16，MCLK 为 12.288 MHz，ADCDAT GPIO15 在播放路径中不配置。
+
+开启后跳过显示初始化和电源采集。Wi-Fi、本地 OTA 和首启确认继续运行，
+音频初始化失败只记录错误。关闭该选项并重新烧录即可恢复显示与电源入口。
+数据写入或任务创建失败时，播放入口调用驱动静音并释放 I2S。
+
+此入口用于上板验证。寄存器传输成功仅表示控制口 ACK，实际声音、
+MCLK/BCLK/LRCK 频率与模拟输出仍需在目标板上测量。
 
 ## TF 卡 WAV 播放
 
@@ -219,7 +227,7 @@ WM8978 的 I2C 初始化失败会显示错误并停止该次播放。已有样�
 在 `menuconfig → BYAI hardware tests` 中打开 `Enable BQ25890 basic power test`
 （`CONFIG_BYAI_POWER_BASIC_TEST`，Kconfig 默认关闭，当前工程的 `sdkconfig` 已开启），
 编译后按团队硬件操作流程烧录。
-测试与显示任务独立运行，可以同时开启彩条。
+测试与显示任务独立运行。
 
 原理图 U2 标注为 BQ25890RTWT，当前实板按 BQ25890H 使用。
 

@@ -1,6 +1,6 @@
 /**
  * @file st7789.c
- * @brief ST7789 同步 SPI 命令、面板初始化及彩条绘制。
+ * @brief ST7789 同步 SPI 命令与面板初始化。
  */
 #include <stdint.h>
 

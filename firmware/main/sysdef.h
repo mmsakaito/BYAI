@@ -35,6 +35,12 @@
 #define PIN_I2C1_SCL GPIO_NUM_38
 #define PIN_I2C1_SDA GPIO_NUM_39
 #define PIN_BQ25890_INT GPIO_NUM_4
+/* WM8978：ESP32-S3 输出 MCLK/BCLK/LRCK 与 DACDAT，播放不配置 ADCDAT。 */
+#define PIN_I2S_MCLK GPIO_NUM_17
+#define PIN_I2S_BCLK GPIO_NUM_6
+#define PIN_I2S_DOUT GPIO_NUM_16
+#define PIN_I2S_DIN GPIO_NUM_15
+#define PIN_I2S_LRCK GPIO_NUM_7
 /* 将毫秒换算为 RTOS tick 后挂起当前任务；恢复执行时间随 tick 精度及任务调度变化。 */
 #define delay_ms(x) vTaskDelay(pdMS_TO_TICKS(x))
 

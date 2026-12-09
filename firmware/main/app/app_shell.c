@@ -199,7 +199,7 @@ esp_err_t app_shell_init(void)
     if (!shell_timer) goto fail;
     update_shell(shell_timer);
 
-    err = gpio_install_isr_service(ESP_INTR_FLAG_EDGE);
+    err = gpio_install_isr_service(0);
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) goto fail;
     const gpio_config_t config = {
         .pin_bit_mask = 1ULL << PIN_BOOT0,

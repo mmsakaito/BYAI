@@ -48,6 +48,7 @@ static struct {
     char ota_text[32];
     byai_ota_display_status_t ota_last;
     bool ota_visible;
+    bool ota_failed_dismissed;
     power_state_id_t last_state;
     bool initialized;
 } panel;
@@ -155,16 +156,34 @@ static void update_voltage(voltage_widget_t *widget, uint16_t millivolts, bool v
     widget->initialized = true;
 }
 
+/** @brief 允许在 OTA 失败状态下点击关闭顶层浮窗，避免持续遮挡交互界面。 */
+static void dismiss_ota_panel(lv_event_t *event)
+{
+    (void)event;
+    if (!panel.ota_visible || panel.ota_last.state != BYAI_OTA_FAILED) {
+        return;
+    }
+    lv_obj_set_hidden(panel.ota_panel, true);
+    panel.ota_visible = false;
+    panel.ota_failed_dismissed = true;
+}
+
 /** @brief 在 LVGL 任务显示 OTA 设备接收进度；100% 后仍须校验和重启。 */
 static void update_ota_panel(void)
 {
     byai_ota_display_status_t status;
     bool visible = byai_ota_get_display_status(&status) && status.state != BYAI_OTA_IDLE;
     if (!visible) {
+        panel.ota_failed_dismissed = false;
         if (panel.ota_visible) {
             lv_obj_set_hidden(panel.ota_panel, true);
             panel.ota_visible = false;
         }
+        return;
+    }
+    if (status.state != BYAI_OTA_FAILED) {
+        panel.ota_failed_dismissed = false;
+    } else if (panel.ota_failed_dismissed) {
         return;
     }
     if (panel.ota_visible && panel.ota_last.state == status.state &&
@@ -289,6 +308,7 @@ void gui_create_power_panel(void)
     lv_obj_set_scrollable(panel.ota_panel, false);
     lv_obj_set_style_bg_color(panel.ota_panel, lv_color_hex(0xffffff), 0);
     lv_obj_set_style_bg_opa(panel.ota_panel, LV_OPA_COVER, 0);
+    lv_obj_add_event_cb(panel.ota_panel, dismiss_ota_panel, LV_EVENT_CLICKED, NULL);
     panel.ota_status = lv_label_create(panel.ota_panel);
     lv_obj_align(panel.ota_status, LV_ALIGN_TOP_MID, 0, 6);
     panel.ota_bar = lv_bar_create(panel.ota_panel);

@@ -118,7 +118,7 @@ void ft6336u_init()
         ESP_LOGE(TAG, "Touch semaphore allocation failed");
         return;
     }
-    ret = gpio_install_isr_service(ESP_INTR_FLAG_EDGE);
+    ret = gpio_install_isr_service(0);
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         ESP_LOGE("kernel", "GPIO ISR service installation failed: %s", esp_err_to_name(ret));
         return;

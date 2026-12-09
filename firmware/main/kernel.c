@@ -29,12 +29,11 @@ void krnl_setup(void *p) {
 	esp_err_t ret = board_i2c_get_bus(&s_i2c_bus);
 	if (ret != ESP_OK) {
 		ESP_LOGE("kernel", "I2C bus initialization failed: %s", esp_err_to_name(ret));
-		return;
-	}
-	semI2C = xQueueCreateMutex(queueQUEUE_TYPE_MUTEX);
-	if (semI2C == NULL) {
-		ESP_LOGE("kernel", "I2C mutex creation failed");
-		return;
+	} else {
+		semI2C = xQueueCreateMutex(queueQUEUE_TYPE_MUTEX);
+		if (semI2C == NULL) {
+			ESP_LOGE("kernel", "I2C mutex creation failed");
+		}
 	}
 
 	spi_bus_config_t scfg = {
