@@ -1,74 +1,42 @@
-#CMakeLists.txt
-#！！！在此处按照格式添加.C源文件
-#如果文件在当前目录直接输入文件名
-#如果文件在二级目录以./开头 如./drv/i2c.c
-
-#自动检索单层文件夹
-file(GLOB SRC_C
-        "*.c"
-        "app/*.c"
-        "drv/*.c"
-)
-#file(GLOB LVGL_C
-#        "lib/lvgl/*.c"
-#        "lib/lvgl/src/*.c"
-#        "lib/lvgl/src/core/*.c"
-#        "lib/lvgl/src/display/*.c"
-#        "lib/lvgl/src/draw/*.c"
-#        "lib/lvgl/src/drivers/*.c"
-#        "lib/lvgl/src/font/*.c"
-#        "lib/lvgl/src/indev/*.c"
-#        "lib/lvgl/src/layouts/*.c"
-#        "lib/lvgl/src/libs/*.c"
-#        "lib/lvgl/src/misc/*.c"
-#        "lib/lvgl/src/osal/*.c"
-#        "lib/lvgl/src/others/*.c"
-#        "lib/lvgl/src/stdlib/*.c"
-#        "lib/lvgl/src/themes/*.c"
-#        "lib/lvgl/src/tick/*.c"
-#        "lib/lvgl/src/widgets/*.c"
-#        "lib/lvgl/src/layouts/flex/*.c"
-#        "lib/lvgl/src/draw/sw/*.c"
-#        "lib/lvgl/src/themes/default/*.c"
-#        "lib/lvgl/src/image/*.c"
-#)
+# 应用源文件显式列出；LVGL 的 C/C++ 源码递归收集。
 file(GLOB_RECURSE LVGL_C "lib/lvgl/src/*.c" "lib/lvgl/src/*.cpp")
-idf_component_register(
-        SRCS
-        ${SRC_C}
-        ${LVGL_C}
-        EMBED_TXTFILES
-        "assets/moonlit_background.svg"
-        "assets/fat_fish.svg"
-        "assets/music_icon.svg"
-        "assets/moonlit_cover.svg"
-        INCLUDE_DIRS
-        "."
-        "./app"
-        "./drv"
-        "lib/lvgl/"
-        "lib/lvgl/src/"
-        "lib/lvgl/src/core/"
-        "lib/lvgl/src/display/"
-        "lib/lvgl/src/draw/"
-        "lib/lvgl/src/drivers/"
-        "lib/lvgl/src/font/"
-        "lib/lvgl/src/indev/"
-        "lib/lvgl/src/layouts/"
-        "lib/lvgl/src/libs/"
-        "lib/lvgl/src/misc/"
-        "lib/lvgl/src/osal/"
-        "lib/lvgl/src/others/"
-        "lib/lvgl/src/stdlib/"
-        "lib/lvgl/src/themes/"
+include("${CMAKE_CURRENT_SOURCE_DIR}/lib/lvgl/env_support/cmake/version.cmake")
+set(LVGL_GENERATED_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/lvgl")
+file(MAKE_DIRECTORY "${LVGL_GENERATED_INCLUDE}")
+configure_file("lib/lvgl/lv_version.h.in" "${LVGL_GENERATED_INCLUDE}/lv_version.h" @ONLY)
 
-        "lib/lvgl/src/tick/"
-        "lib/lvgl/src/widgets/"
-        "lib/lvgl/src/layouts/flex/"
-        "lib/lvgl/src/draw/sw/"
-        "lib/lvgl/src/themes/default"
-        "lib/lvgl/src/image/"
-        REQUIRES
+idf_component_register(
+    SRCS
+        "top_main.c"
+        "kernel.c"
+        "gui.c"
+        "board_i2c.c"
+        "drv/st7789.c"
+        "drv/ft6336.c"
+        "drv/wm8978.c"
+        "drv/bq25890.c"
+        "app/app_test.c"
+        "app/krnl_lvgl.c"
+        "app/app_player.c"
+        "app/app_shell.c"
+        "app/ui_theme.c"
+        "mouse_cursor_icon.c"
+        "app/power_test.c"
+        "app/power_state.c"
+        "app/power_state_fault_test.c"
+        "app/network.c"
+        "app/ota.c"
+        ${LVGL_C}
+    INCLUDE_DIRS
+        "."
+        "app"
+        "drv"
+        "lib/lvgl"
+        "lib/lvgl/src"
+        "lib/lvgl/include"
+        "lib/lvgl/include/lvgl"
+        "${LVGL_GENERATED_INCLUDE}"
+    REQUIRES
         esp_driver_i2c
         esp_driver_spi
         esp_driver_gpio
@@ -76,9 +44,27 @@ idf_component_register(
         fatfs
         sdmmc
         esp_timer
+        esp_netif
+        esp_wifi
+        nvs_flash
+        esp_wifi_service
+        esp_config_manager
+        esp_service
+        adf_event_hub
+        app_update
+        esp_http_server
+        espressif__cjson
+    EMBED_TXTFILES
+        "web/ota_web.html"
+        "assets/moonlit_background.svg"
+        "assets/fat_fish.svg"
+        "assets/music_icon.svg"
+        "assets/moonlit_cover.svg"
 )
 
+target_compile_definitions(${COMPONENT_LIB} PUBLIC LV_CONF_INCLUDE_SIMPLE)
+
 target_compile_options(${COMPONENT_LIB} PRIVATE
-        -O2
-        -g3
+    -O2
+    -g3
 )

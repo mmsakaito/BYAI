@@ -7,7 +7,8 @@
 /**
  * @brief Configure stereo DAC playback through LOUT1, ROUT1 and LOUT2.
  *
- * The shared I2C bus must already be initialized. Calls must be serialized by
+ * Borrows the shared board I2C bus and retains a dedicated codec device handle.
+ * Calls, including the first board bus initialization, must be serialized by
  * the audio worker.
  * Outputs remain muted until wm8978_start() enables the I2S clocks.
  * @return ESP_OK on success, otherwise the underlying I2C error.

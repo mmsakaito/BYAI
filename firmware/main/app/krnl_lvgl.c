@@ -1,3 +1,10 @@
+/**
+ * @file krnl_lvgl.c
+ * @brief LVGL 的 PSRAM 分配适配、异步 SPI DMA 刷新及触摸应用入口。
+ *
+ * @details 主任务串行执行刷新、动画、应用与电源标签定时器；采集任务发布快照。
+ *          显示对象及缓冲随常驻任务保留至重启，LVGL 操作集中在主任务中。
+ */
 #include <stddef.h>
 #include "krnl_lvgl.h"
 
@@ -16,18 +23,29 @@
 #include "cpu_monitor.h"
 lv_display_t *display;
 lv_indev_t * indev_touchpad[FT6336U_TOUCH_MAX_NUM];
-void* lv_malloc_core(size_t size_t) {
-	return heap_caps_malloc(size_t, MALLOC_CAP_SPIRAM);
+void* lv_malloc_core(size_t size) {
+	return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
 }
+/**
+ * @brief 调整 LVGL 的 PSRAM 分配。
+ * @param ptr 原分配指针，可为 NULL；成功后不得再使用原指针。
+ * @param size 新的字节数，语义沿用 heap_caps_realloc。
+ * @return 调整后的指针；非零大小分配失败返回 NULL，原分配仍归调用方。
+ */
 void* lv_realloc_core(void* ptr, size_t size)
 {
 	return heap_caps_realloc(ptr, size, MALLOC_CAP_SPIRAM);
 }
 
+/**
+ * @brief 将 LVGL 分配归还 ESP-IDF 堆。
+ * @param ptr lv_malloc_core 或 lv_realloc_core 返回的指针，可为 NULL。
+ */
 void lv_free_core(void* ptr)
 {
 	return heap_caps_free(ptr);
 }
+/* LVGL 分配直接使用 ESP-IDF 堆，此初始化入口为空。 */
 void  lv_mem_init(void){}
 
 /** @brief Idle percentage sampled for each CPU by the LVGL monitor. */

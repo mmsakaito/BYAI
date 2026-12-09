@@ -1,52 +1,89 @@
-/*****
- * @file    top_main.c
- * @brief   程序主文件
+/**
+ * @file top_main.c
+ * @brief 启动显示、电源采集、唯一 Wi-Fi 服务及本地网页 OTA。
  *
- * @details
- * 开始写代码了
- * BYAI项目正式打响了 20261025 凌晨002000时开始代码了
- * 六个星星代表六六大顺
+ * @details 显示/电源任务创建失败只记录错误。网络与 OTA 本地初始化失败时，
+ *          待验证镜像请求 SDK 回退；成功才确认本次启动，不等待联网或外设可用。
  *
- * @author  BYAI三巨头
- * @version 1.0.0
- * @date    2026-10-25
- * @copyright (c) BYAI. All rights reserved.
- *
- * @note
- * 慢慢写 多用AI
- *
- * @warning
- * 时间多
- *
- *******/
+ * @copyright (c) 2026 BYAI. All rights reserved.
+ */
 
-/*开始你的头文件Show*/
+#include <stdbool.h>
+
 #include "app_test.h"
+#include "esp_err.h"
 #include "esp_log.h"
 #include "ft6336.h"
 #include "kernel.h"
 #include "krnl_lvgl.h"
 #include "st7789.h"
+#include "power_state_fault_test.h"
+#include "power_state_internal.h"
+#include "power_test.h"
 #include "sysdef.h"
-/*写代码了*/
-void app_main(void) {
-	/*项目的开始*/
-	krnl_setup(NULL);
-	LCD_Init();
-	ft6336u_init();
-	TaskHandle_t Handle_lvgl;
-	xTaskCreatePinnedToCore(main_lvgl, "app_lvgl", 32768, NULL, 5, &Handle_lvgl, 1);
+#include "ota.h"
 
-	/*Core 0 处理所有中断
-	 *不可以使用ESPLOGI中断不安全函数
-	 *并且必须至少有一个任务
-	 *给个while(0)*/
-	TaskHandle_t Handle_touch;
-	xTaskCreatePinnedToCore(app_readtouch, "app_readtouch", 4096, NULL, 5, &Handle_touch, 1);
-	TaskHandle_t Handle_test;
-	//core 0 has no idletask by default,must be infinite loop,no delay
-	xTaskCreatePinnedToCore(main_test, "app_test", 8192, NULL, 5, &Handle_test, 0);
-	/*代码底 FreeRTOS启动*/
-	vTaskStartScheduler();
-	while (1) {}
+static const char *TAG = "bringup";
+
+esp_err_t byai_network_start(void (*on_ready)(bool ready));
+
+/**
+ * @brief 初始化网络、OTA、显示触摸与电源采集，最后确认待验证镜像。
+ * @note 仅汇总网络与 OTA 本地初始化错误；显示/电源不参与首启确认。
+ */
+void app_main(void)
+{
+    esp_err_t startup_result = byai_network_start(byai_ota_set_network_ready);
+    if (startup_result == ESP_OK) {
+        startup_result = byai_ota_init();
+    }
+    if (startup_result != ESP_OK) {
+        ESP_LOGE(TAG, "Network/OTA startup: %s", esp_err_to_name(startup_result));
+    }
+
+    // 彩条与 LVGL 互斥启动，各自独占屏幕及 SPI 初始化。
+#if CONFIG_BYAI_LCD_COLOR_BARS_TEST
+    if (xTaskCreatePinnedToCore(main_test, "app_test", 8192, NULL, 5, NULL, 1) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create display/PSRAM task");
+    }
+#else
+    krnl_setup(NULL);
+    if (hspi2 != NULL) {
+        LCD_Init();
+        ft6336u_init();
+        if (xTaskCreatePinnedToCore(app_readtouch, "app_readtouch", 4096, NULL, 5, NULL, 1) != pdPASS) {
+            ESP_LOGE(TAG, "Failed to create touch task");
+        }
+        if (xTaskCreatePinnedToCore(main_lvgl, "app_lvgl", 32768, NULL, 5, NULL, 1) != pdPASS) {
+            ESP_LOGE(TAG, "Failed to create LVGL task");
+        }
+    } else {
+        ESP_LOGE(TAG, "SPI initialization failed; LVGL not started");
+    }
+#endif
+
+#if CONFIG_BYAI_POWER_BASIC_TEST
+#if CONFIG_BYAI_POWER_ADC_TEST
+    const bool adc_enabled = true;
+#else
+    const bool adc_enabled = false;
+#endif
+
+    esp_err_t power_err = power_state_begin(adc_enabled);
+    if (power_err != ESP_OK) {
+        ESP_LOGE(TAG, "Power collector already running: %s", esp_err_to_name(power_err));
+    }
+#if CONFIG_BYAI_POWER_STATE_FAULT_TEST
+    else if (xTaskCreatePinnedToCore(power_state_fault_test_task, "power_fault", 6144, NULL, 5, NULL, 1) != pdPASS) {
+#else
+    else if (xTaskCreate(power_test_task, "power_test", 4096, NULL, 5, NULL) != pdPASS) {
+#endif
+        power_state_stop(ESP_ERR_NO_MEM);
+        ESP_LOGE(TAG, "Failed to create power test task");
+    }
+#endif
+    esp_err_t confirm_result = byai_ota_confirm_boot(startup_result);
+    if (confirm_result != ESP_OK) {
+        ESP_LOGE(TAG, "Boot confirmation: %s", esp_err_to_name(confirm_result));
+    }
 }

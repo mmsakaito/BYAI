@@ -12,6 +12,7 @@
 #include "esp_intr_alloc.h"
 #include "freertos/queue.h"
 #include "lvgl.h"
+#include "gui.h"
 #include "sysdef.h"
 #include "ui_theme.h"
 
@@ -22,6 +23,7 @@ static lv_obj_t *shell;
 static lv_obj_t *lock_screen;
 static lv_obj_t *apps_screen;
 static lv_obj_t *clock_label;
+static lv_obj_t *power_screen;
 static lv_obj_t *time_hint;
 static lv_timer_t *shell_timer;
 static QueueHandle_t boot_events;
@@ -33,6 +35,7 @@ static bool clock_initialized;
 void app_shell_show_apps(void)
 {
     if (!shell) return;
+    lv_screen_load(lv_obj_get_screen(shell));
     app_player_show(false);
     lv_obj_set_hidden(lock_screen, true);
     lv_obj_set_hidden(apps_screen, false);
@@ -50,6 +53,22 @@ static void open_music(lv_event_t *event)
     (void)event;
     lv_obj_set_hidden(shell, true);
     app_player_show(true);
+}
+
+static void open_power(lv_event_t *event)
+{
+    (void)event;
+    lv_screen_load(power_screen);
+}
+
+static void close_power(lv_event_t *event)
+{
+    (void)event;
+    app_shell_show_apps();
+}
+static void animate_power_arc(void *object, int32_t angle)
+{
+    lv_arc_set_end_angle(object, angle);
 }
 
 static void IRAM_ATTR boot_isr(void *arg)
@@ -163,6 +182,18 @@ esp_err_t app_shell_init(void)
     lv_obj_align(music_label, LV_ALIGN_BOTTOM_MID, 0, -9);
     lv_obj_add_event_cb(music, open_music, LV_EVENT_CLICKED, NULL);
     lv_obj_set_hidden(apps_screen, true);
+    lv_obj_t *power = lv_button_create(apps_screen);
+    if (!power) goto fail;
+    lv_obj_set_pos(power, 128, 76);
+    lv_obj_set_size(power, 96, 100);
+    lv_obj_set_style_radius(power, 16, 0);
+    lv_obj_set_style_shadow_width(power, 0, 0);
+    lv_obj_set_style_bg_color(power, lv_color_hex(0x202A42), 0);
+    lv_obj_t *power_label = lv_label_create(power);
+    if (!power_label) goto fail;
+    lv_label_set_text(power_label, "Power");
+    lv_obj_center(power_label);
+    lv_obj_add_event_cb(power, open_power, LV_EVENT_CLICKED, NULL);
 
     shell_timer = lv_timer_create(update_shell, SHELL_TIMER_MS, NULL);
     if (!shell_timer) goto fail;
@@ -182,9 +213,45 @@ esp_err_t app_shell_init(void)
     gpio_configured = true;
     err = gpio_isr_handler_add(PIN_BOOT0, boot_isr, NULL);
     if (err != ESP_OK) goto fail;
+    err = ESP_ERR_NO_MEM;
+
+    power_screen = lv_obj_create(NULL);
+    if (!power_screen) goto fail;
+    lv_obj_set_scrollable(power_screen, false);
+    lv_obj_t *back = lv_button_create(power_screen);
+    if (!back) goto fail;
+    lv_obj_set_pos(back, 8, 8);
+    lv_obj_set_size(back, 72, 32);
+    lv_obj_t *back_label = lv_label_create(back);
+    if (!back_label) goto fail;
+    lv_label_set_text(back_label, LV_SYMBOL_LEFT " Apps");
+    lv_obj_center(back_label);
+    lv_obj_add_event_cb(back, close_power, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *arc = lv_arc_create(power_screen);
+    if (!arc) goto fail;
+    lv_obj_set_size(arc, 40, 40);
+    lv_obj_set_pos(arc, 24, 44);
+    lv_obj_remove_style(arc, NULL, LV_PART_KNOB);
+    lv_arc_set_bg_angles(arc, 0, 360);
+    lv_arc_set_start_angle(arc, 0);
+    lv_arc_set_end_angle(arc, 120);
+    lv_anim_t animation;
+    lv_anim_init(&animation);
+    lv_anim_set_var(&animation, arc);
+    lv_anim_set_exec_cb(&animation, animate_power_arc);
+    lv_anim_set_values(&animation, 120, 480);
+    lv_anim_set_duration(&animation, 1000);
+    lv_anim_set_repeat_count(&animation, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_set_path_cb(&animation, lv_anim_path_linear);
+    lv_anim_start(&animation);
+    lv_screen_load(power_screen);
+    gui_create_power_panel();
+    lv_screen_load(lv_obj_get_screen(shell));
     return ESP_OK;
 
 fail:
+    if (gpio_configured) gpio_isr_handler_remove(PIN_BOOT0);
+    if (power_screen) { lv_obj_delete(power_screen); power_screen = NULL; }
     if (gpio_configured) gpio_reset_pin(PIN_BOOT0);
     if (shell_timer) { lv_timer_delete(shell_timer); shell_timer = NULL; }
     if (shell) { lv_obj_delete(shell); shell = NULL; }

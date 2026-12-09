@@ -1,13 +1,10 @@
 /**
-* @file    <kernel32.c>
- * @brief   <这个文件实现所有的动态内存管理和统计、APP运行和结束，所有的内核操作都写在这里>
- * !注意这个文件的所有函数都要懂
- * @author  <蒋蒋>
- * @date    <2026-10-7>
- * @version <v1.0>
+ * @file kernel.c
+ * @brief 配置显示使用的 SPI2 总线、设备及 D/C GPIO。
  * @copyright Copyright (c) <2026> <BYAI Group>
  */
 #include "kernel.h"
+#include "board_i2c.h"
 
 #include <stddef.h>
 
@@ -17,14 +14,7 @@
 #include "driver/i2c_master.h"
 #include "ft6336.h"
 #include "driver/gpio.h"
-/* 任何任务的函数都是输入为void*输出为void，定义一个函数指针叫vptr */
 typedef void (*vptr)(void *);
-//---------------------------------------------------------
-// 函数名称: malloc
-// 函数功能: 分配大段内存
-// 参数: size - 想分配的大小 字节
-// 返 回 值: void * (需强制转换)
-//---------------------------------------------------------
 
 SemaphoreHandle_t semI2C;
 void SysLoadApp() {
@@ -33,22 +23,12 @@ void SysLoadApp() {
 extern void cb_spi2_irq(spi_transaction_t *t);
 spi_device_handle_t hspi2;
 
-i2c_master_bus_handle_t s_i2c_bus;
+static i2c_master_bus_handle_t s_i2c_bus;
 void krnl_setup(void *p) {
 	(void)p;
-	esp_err_t ret;
-	const i2c_master_bus_config_t i2c_config = {
-		.i2c_port = I2C_NUM_0,
-		.sda_io_num = GPIO_NUM_39,
-		.scl_io_num = GPIO_NUM_38,
-		.clk_source = I2C_CLK_SRC_DEFAULT,
-		.glitch_ignore_cnt = 7,
-		.flags.enable_internal_pullup = false,
-	};
-	ret = i2c_new_master_bus(&i2c_config, &s_i2c_bus);
+	esp_err_t ret = board_i2c_get_bus(&s_i2c_bus);
 	if (ret != ESP_OK) {
 		ESP_LOGE("kernel", "I2C bus initialization failed: %s", esp_err_to_name(ret));
-		s_i2c_bus = NULL;
 		return;
 	}
 	semI2C = xQueueCreateMutex(queueQUEUE_TYPE_MUTEX);
@@ -144,4 +124,3 @@ esp_err_t hal_i2c_write(uint8_t device_address, uint8_t reg_addr, const uint8_t 
     xSemaphoreGive(semI2C);
     return err;
 }
-

@@ -1,3 +1,11 @@
+/**
+ * @file wm8978.c
+ * @brief Stereo DAC playback with a dedicated device on the shared board I2C bus.
+ *
+ * wm8978_init() obtains the borrowed bus through board_i2c_get_bus(), which
+ * initializes it on first use. The driver retains its codec device handle and
+ * leaves the board-owned bus available to the other peripherals.
+ */
 #include "wm8978.h"
 
 #include <stdbool.h>
@@ -6,10 +14,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
-#include "kernel.h"
+#include "board_i2c.h"
 #include "sysdef.h"
 
 #define WM8978_ADDRESS 0x1a
+#define WM8978_I2C_FREQ_HZ 100000
+#define WM8978_I2C_TIMEOUT_MS 500
 
 /* Register numbers and values from WM8978 production datasheet rev. 4.5. */
 enum {
@@ -34,12 +44,16 @@ enum {
 
 static const char *TAG = "wm8978";
 static bool initialized;
+static i2c_master_dev_handle_t codec_device;
 static i2s_chan_handle_t tx_channel;
 
 static esp_err_t codec_write(uint8_t reg, uint16_t value)
 {
-    uint8_t low = value & 0xff;
-    esp_err_t err = hal_i2c_write(WM8978_ADDRESS, (reg << 1) | ((value >> 8) & 1), &low, 1);
+    const uint8_t frame[] = {
+        (uint8_t)((reg << 1) | ((value >> 8) & 1)),
+        (uint8_t)(value & 0xff),
+    };
+    esp_err_t err = i2c_master_transmit(codec_device, frame, sizeof(frame), WM8978_I2C_TIMEOUT_MS);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C address 0x%02x R%02u = 0x%03x failed: %s",
                  WM8978_ADDRESS, (unsigned)reg, (unsigned)value, esp_err_to_name(err));
@@ -70,6 +84,24 @@ esp_err_t wm8978_init(void)
         return ESP_OK;
     }
 
+    esp_err_t err;
+    if (codec_device == NULL) {
+        i2c_master_bus_handle_t bus;
+        err = board_i2c_get_bus(&bus);
+        if (err != ESP_OK) {
+            return err;
+        }
+        const i2c_device_config_t device_config = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = WM8978_ADDRESS,
+            .scl_speed_hz = WM8978_I2C_FREQ_HZ,
+        };
+        err = i2c_master_bus_add_device(bus, &device_config, &codec_device);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+
     /* Mute outputs before powering the DAC and output mixers. */
     static const struct {
         uint8_t reg;
@@ -87,7 +119,6 @@ esp_err_t wm8978_init(void)
         {REG_POWER3, 0x00f},   /* DACs and output mixers */
         {REG_POWER1, 0x007},   /* VMID 5k, unused I/O buffer */
     };
-    esp_err_t err;
     for (size_t i = 0; i < sizeof(setup) / sizeof(setup[0]); ++i) {
         err = codec_write(setup[i].reg, setup[i].value);
         if (err != ESP_OK) {
