@@ -12,6 +12,7 @@
 #include "st7789.h"
 #include "ft6336.h"
 #include "app_player.h"
+#include "app_shell.h"
 #include "cpu_monitor.h"
 lv_display_t *display;
 lv_indev_t * indev_touchpad[FT6336U_TOUCH_MAX_NUM];
@@ -103,17 +104,45 @@ void cb_flush(lv_display_t *disp_drv, const lv_area_t *area, uint8_t *px_map)
 	};
 	ESP_ERROR_CHECK(spi_device_queue_trans(hspi2, &flush_transaction, portMAX_DELAY));
 }
-void cb_touchpad(lv_indev_t * indev_drv, lv_indev_data_t * data)
+static void set_secondary_cursor_visible(bool visible)
 {
+    lv_obj_t *cursor = lv_indev_get_cursor(indev_touchpad[1]);
+    if (cursor != NULL) lv_obj_set_hidden(cursor, !visible);
+}
+
+/**
+ * @brief End the old press before an LVGL pointer slot starts a new contact.
+ *
+ * Runs only in the LVGL task. The worker can publish a release and a new press
+ * between reads, so each contact sequence must start with a separate LVGL press.
+ * Release retains LVGL's previous coordinates, then an immediate read can
+ * deliver the new contact without treating it as a drag from the old position.
+ */
+void cb_touchpad(lv_indev_t *indev_drv, lv_indev_data_t *data)
+{
+    static bool pressed[FT6336U_TOUCH_MAX_NUM];
+    static uint32_t last_sequence[FT6336U_TOUCH_MAX_NUM];
     data->state = LV_INDEV_STATE_RELEASED;
+    data->continue_reading = false;
     for (unsigned i = 0; i < FT6336U_TOUCH_MAX_NUM; ++i) {
         if (indev_drv != indev_touchpad[i]) continue;
         touch_data_t touch = ft6336u_read();
-        if (touch.event[i] == 0 || touch.event[i] == 2) {
-            data->state = LV_INDEV_STATE_PRESSED;
+        bool active = touch.event[i] == 0 || touch.event[i] == 2;
+        if (pressed[i] && (!active || touch.sequence[i] != last_sequence[i])) {
+            pressed[i] = false;
+            data->continue_reading = active;
+            if (i == 1) set_secondary_cursor_visible(false);
+            return;
         }
-        data->point.x = touch.x[i];
-        data->point.y = touch.y[i];
+        if (active) {
+            pressed[i] = true;
+            last_sequence[i] = touch.sequence[i];
+            data->state = LV_INDEV_STATE_PRESSED;
+            data->point.x = touch.x[i];
+            data->point.y = touch.y[i];
+            if (i == 1) set_secondary_cursor_visible(true);
+        }
+        if (!active && i == 1) set_secondary_cursor_visible(false);
         return;
     }
 }
@@ -156,23 +185,24 @@ void main_lvgl(void *p) {
 	lv_display_set_flush_wait_cb(display, cb_flush_wait);
 	lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565_SWAPPED);
 	lv_display_set_buffers(display, buffer1,buffer2,buffer_size,LV_DISPLAY_RENDER_MODE_PARTIAL);
-    //set touch input function
-	LV_IMG_DECLARE(mouse_cursor_icon);
-	for (uint8_t i=0 ;i<FT6336U_TOUCH_MAX_NUM;i++) {
-		indev_touchpad[i] = lv_indev_create();
-		lv_indev_set_type(indev_touchpad[i], LV_INDEV_TYPE_POINTER);
-		lv_indev_set_read_cb(indev_touchpad[i], cb_touchpad);
-		lv_obj_t *cur=lv_image_create(lv_screen_active());
-		lv_image_set_src(cur, &mouse_cursor_icon);
-		lv_indev_set_cursor(indev_touchpad[i],cur);
-	}
-
+#if LV_USE_SYSMON && LV_USE_PERF_MONITOR
+	lv_sysmon_hide_performance(display);
+	lv_sysmon_performance_pause(display);
+#endif
+    LV_IMG_DECLARE(mouse_cursor_icon);
+    for (uint8_t i = 0; i < FT6336U_TOUCH_MAX_NUM; ++i) {
+        indev_touchpad[i] = lv_indev_create();
+        lv_indev_set_type(indev_touchpad[i], LV_INDEV_TYPE_POINTER);
+        lv_indev_set_read_cb(indev_touchpad[i], cb_touchpad);
+        lv_obj_t *cursor = lv_image_create(lv_screen_active());
+        lv_image_set_src(cursor, &mouse_cursor_icon);
+        lv_indev_set_cursor(indev_touchpad[i], cursor);
+        if (i == 1) lv_obj_set_hidden(cursor, true);
+    }
 	esp_err_t err = app_player();
+	if (err == ESP_OK) err = app_shell_init();
 	if (err != ESP_OK) {
-		ESP_LOGE("lvgl", "Player initialization failed: %s", esp_err_to_name(err));
-	}
-	for (uint8_t i = 0; i < FT6336U_TOUCH_MAX_NUM; ++i) {
-		lv_obj_move_foreground(lv_indev_get_cursor(indev_touchpad[i]));
+		ESP_LOGE("lvgl", "UI initialization failed: %s", esp_err_to_name(err));
 	}
 	esp_timer_handle_t wake_timer;
 	const esp_timer_create_args_t timer_args = {

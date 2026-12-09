@@ -61,6 +61,7 @@ static void update_touch_data(const uint8_t *frame)
             next.x[slot] = contacts.x[i];
             next.y[slot] = contacts.y[i];
             next.event[slot] = contacts.event[i];
+            ++next.sequence[slot];
             next_ids[slot] = ids[i];
             break;
         }

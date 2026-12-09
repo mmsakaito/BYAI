@@ -20,12 +20,14 @@ typedef struct{
     uint16_t x[FT6336U_TOUCH_MAX_NUM];
     uint16_t y[FT6336U_TOUCH_MAX_NUM];
     uint8_t event[FT6336U_TOUCH_MAX_NUM];
+    uint32_t sequence[FT6336U_TOUCH_MAX_NUM];
 }touch_data_t;
 /*event: 11=notouch 00=down 01=liftup 10=sliding*/
 void ft6336u_init(void);
 /**
  * @brief Copy the latest complete touch report under the driver's lock.
  * @return Caller-owned snapshot with released slots before the first report.
+ * Each slot's sequence changes when a new contact is assigned, including ID reuse.
  * Safe to call from tasks while app_readtouch publishes new reports.
  */
 touch_data_t ft6336u_read(void);

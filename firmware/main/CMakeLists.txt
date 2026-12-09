@@ -32,11 +32,16 @@ file(GLOB SRC_C
 #        "lib/lvgl/src/themes/default/*.c"
 #        "lib/lvgl/src/image/*.c"
 #)
-file(GLOB_RECURSE LVGL_C "lib/lvgl/src/*.c")
+file(GLOB_RECURSE LVGL_C "lib/lvgl/src/*.c" "lib/lvgl/src/*.cpp")
 idf_component_register(
         SRCS
         ${SRC_C}
         ${LVGL_C}
+        EMBED_TXTFILES
+        "assets/moonlit_background.svg"
+        "assets/fat_fish.svg"
+        "assets/music_icon.svg"
+        "assets/moonlit_cover.svg"
         INCLUDE_DIRS
         "."
         "./app"
@@ -74,6 +79,6 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE
-        -O0
+        -O2
         -g3
 )

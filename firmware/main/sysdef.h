@@ -12,6 +12,8 @@
 #define PIN_SPI2_RS GPIO_NUM_2
 /* FT6336U INT 为低电平有效；空闲上拉，下降沿表示触摸事件。 */
 #define PIN_FT6336_INT GPIO_NUM_40
+/* BOOT button, active low. */
+#define PIN_BOOT0 GPIO_NUM_0
 /* WM8978 I2S and TF SDMMC wiring supplied for the target board. */
 #define PIN_I2S_MCLK GPIO_NUM_17
 #define PIN_I2S_BCLK GPIO_NUM_6
