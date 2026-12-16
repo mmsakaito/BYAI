@@ -2,7 +2,7 @@
  * @file st7789.h
  * @brief ST7789 屏幕的同步 SPI 写入接口。
  * @note 所有接口须在 krnl_setup 成功后由屏幕唯一使用方串行调用；
- *       调用方负责串行化彩条、LVGL 等屏幕操作，避免并发访问。
+ *       调用方负责串行化 LVGL 等屏幕操作，避免并发访问。
  *       命令和数据写入失败触发 ESP_ERROR_CHECK 终止。
  */
 #pragma once
@@ -10,7 +10,7 @@
 #include "esp_err.h"
 #include "sysdef.h"
 
-#define USE_HORIZONTAL 3  // 0、1 为竖屏，2、3 为横屏；对应不同扫描方向。
+#define USE_HORIZONTAL 2  // 0、1 为竖屏，2、3 为横屏；方向 2 对应当前触摸坐标。
 
 
 #if USE_HORIZONTAL==0||USE_HORIZONTAL==1
@@ -53,17 +53,6 @@ void LCD_Address_Set(uint16_t x1,uint16_t y1,uint16_t x2,uint16_t y2);
  * @note 复位及背光辅助函数体为空；板级硬件须满足面板复位和背光条件。
  */
 void LCD_Init(void);
-
-/**
- * @brief 同步绘制八条全高 RGB565 彩条，按相位循环移色。
- * @param phase 水平方向的颜色轮换相位，按 8 取模。
- * @return 完成时 ESP_OK；设备句柄为空时 ESP_ERR_INVALID_STATE；
- *         分配失败时 ESP_ERR_NO_MEM；像素传输失败时返回 SPI 错误。
- * @note 须在 LCD_Init 后由屏幕唯一使用方调用。函数临时拥有一行内部
- *       DMA 缓冲，返回前释放。设置窗口时的 SPI 失败
- *       触发 ESP_ERROR_CHECK 终止；上述 SPI 错误返回值对应像素传输失败。
- */
-esp_err_t lcd_draw_color_bars(unsigned int phase);
 
 
 

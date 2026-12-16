@@ -1,5 +1,5 @@
-# 应用仅编译下列显式列出的源文件；LVGL 源码递归收集。
-file(GLOB_RECURSE LVGL_C "${CMAKE_CURRENT_LIST_DIR}/lib/lvgl/src/*.c")
+# 应用源文件显式列出；LVGL 的 C/C++ 源码递归收集。
+file(GLOB_RECURSE LVGL_C "${CMAKE_CURRENT_LIST_DIR}/lib/lvgl/src/*.c" "${CMAKE_CURRENT_LIST_DIR}/lib/lvgl/src/*.cpp")
 include("${CMAKE_CURRENT_LIST_DIR}/lib/lvgl/env_support/cmake/version.cmake")
 set(LVGL_GENERATED_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/lvgl")
 file(MAKE_DIRECTORY "${LVGL_GENERATED_INCLUDE}")
@@ -12,10 +12,15 @@ idf_component_register(
         "gui.c"
         "board_i2c.c"
         "drv/st7789.c"
-        "drv/bq25890.c"
+        "drv/ft6336.c"
         "drv/wm8978.c"
+        "drv/bq25890.c"
         "app/app_test.c"
         "app/krnl_lvgl.c"
+        "app/app_player.c"
+        "app/app_shell.c"
+        "app/ui_theme.c"
+        "mouse_cursor_icon.c"
         "app/power_test.c"
         "app/power_state.c"
         "app/power_state_fault_test.c"
@@ -37,6 +42,8 @@ idf_component_register(
         esp_driver_i2s
         esp_driver_spi
         esp_driver_gpio
+        fatfs
+        sdmmc
         esp_timer
         esp_netif
         esp_wifi
@@ -48,12 +55,17 @@ idf_component_register(
         app_update
         esp_http_server
         espressif__cjson
-    EMBED_TXTFILES "web/ota_web.html"
+    EMBED_TXTFILES
+        "web/ota_web.html"
+        "assets/moonlit_background.svg"
+        "assets/fat_fish.svg"
+        "assets/music_icon.svg"
+        "assets/moonlit_cover.svg"
 )
 
 target_compile_definitions(${COMPONENT_LIB} PUBLIC LV_CONF_INCLUDE_SIMPLE)
 
 target_compile_options(${COMPONENT_LIB} PRIVATE
-    -O0
+    -O2
     -g3
 )
